@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { Hit } from "./search";
 
 /**
  * 質問1回ぶんの記録を Langfuse に送る（任意）。LANGFUSE_PUBLIC_KEY と LANGFUSE_SECRET_KEY があるときだけ送る。
  * どの区切りが何点で取れ、AIが何を答えたか、どこに時間がかかったかを後から追うため。
- * SDK は使わず、公開の取り込みAPI（/api/public/ingestion）に1回まとめて送る。
+ * SDK は使わず、OpenTelemetry の受け口（/api/public/otel/v1/traces、OTLP/HTTP の JSON）に1回まとめて送る。
+ * 旧来の /api/public/ingestion は Langfuse Cloud で 2026-11-16 に廃止された（410 が返る）。
  * 送れなくても回答は止めない（失敗はログに出すだけ）。
  */
 export type AskTrace = {
@@ -28,80 +29,104 @@ const TIMEOUT_MS = 1500;
 
 type Env = Record<string, string | undefined>;
 
-export function langfuseConfig(env: Env = process.env): { baseUrl: string; auth: string } | null {
+/**
+ * 認証は2通りに対応する。
+ * - LANGFUSE_PUBLIC_KEY が pk-lf- で始まる：公開鍵と秘密鍵の Basic 認証
+ * - それ以外（新しい画面が出す .env の値＝プロジェクトID）または LANGFUSE_PROJECT_ID がある：秘密鍵の Bearer 認証＋プロジェクトID
+ */
+export function langfuseConfig(env: Env = process.env): { baseUrl: string; headers: Record<string, string> } | null {
   const pk = env.LANGFUSE_PUBLIC_KEY;
   const sk = env.LANGFUSE_SECRET_KEY;
-  if (!pk || !sk) return null;
+  const projectId = env.LANGFUSE_PROJECT_ID || (pk && !pk.startsWith("pk-lf-") ? pk : undefined);
+  if (!sk || (!pk && !projectId)) return null;
   const baseUrl = (env.LANGFUSE_BASE_URL ?? "https://cloud.langfuse.com").replace(/\/+$/, "");
-  return { baseUrl, auth: `Basic ${Buffer.from(`${pk}:${sk}`).toString("base64")}` };
+  const headers: Record<string, string> = projectId
+    ? { authorization: `Bearer ${sk}`, "langfuse-project-id": projectId }
+    : { authorization: `Basic ${Buffer.from(`${pk}:${sk}`).toString("base64")}` };
+  return { baseUrl, headers: { ...headers, "x-langfuse-ingestion-version": "4" } };
 }
 
-/** Langfuse の取り込みAPIに送る1回ぶんのイベント（trace・検索の span・回答の generation）を作る。 */
-export function buildIngestionBatch(t: AskTrace, id: () => string = randomUUID) {
-  const traceId = id();
-  const iso = (ms: number) => new Date(ms).toISOString();
+type AttrValue = { stringValue: string } | { doubleValue: number } | { boolValue: boolean } | { arrayValue: { values: { stringValue: string }[] } };
+type Attr = { key: string; value: AttrValue };
+
+function attr(key: string, v: string | number | boolean | string[]): Attr {
+  if (Array.isArray(v)) return { key, value: { arrayValue: { values: v.map((s) => ({ stringValue: s })) } } };
+  if (typeof v === "number") return { key, value: { doubleValue: v } };
+  if (typeof v === "boolean") return { key, value: { boolValue: v } };
+  return { key, value: { stringValue: v } };
+}
+
+const hex = (bytes: number) => randomBytes(bytes).toString("hex");
+const nanos = (ms: number) => `${BigInt(Math.round(ms)) * BigInt(1_000_000)}`;
+const json = (v: unknown) => JSON.stringify(v);
+
+/** 1回の質問を OTLP の span 3つ（ask・search・answer）にする。answer は AI が答えたときだけ。 */
+export function buildOtlpPayload(t: AskTrace, ids: { trace: () => string; span: () => string } = { trace: () => hex(16), span: () => hex(8) }) {
+  const traceId = ids.trace();
+  const rootId = ids.span();
   const sources = t.hits.map((h, i) => ({ n: i + 1, doc: h.chunk.docId, heading: h.chunk.heading, score: Number(h.score.toFixed(4)) }));
-  const events: { id: string; timestamp: string; type: string; body: Record<string, unknown> }[] = [
-    {
-      id: id(),
-      timestamp: iso(t.timing.start),
-      type: "trace-create",
-      body: {
-        id: traceId,
-        name: "ask",
-        timestamp: iso(t.timing.start),
-        input: { question: t.question },
-        output: { answer: t.answer, noAnswer: t.noAnswer, decidedBy: t.decidedBy },
-        tags: t.tags ?? [],
-        metadata: { ...t.metadata, embedder: t.embedder, answerer: t.answerer, threshold: t.threshold },
-      },
-    },
-    {
-      id: id(),
-      timestamp: iso(t.timing.start),
-      type: "span-create",
-      body: {
-        id: id(),
-        traceId,
-        name: "search",
-        startTime: iso(t.timing.start),
-        endTime: iso(t.timing.searched),
-        input: { question: t.question },
-        output: { sources, topScore: sources[0]?.score ?? 0, passedFilter: t.decidedBy === "ai" },
-      },
-    },
+  const traceAttrs = [
+    attr("langfuse.trace.name", "ask"),
+    attr("langfuse.trace.tags", t.tags ?? []),
+    attr("langfuse.trace.metadata.embedder", t.embedder),
+    attr("langfuse.trace.metadata.answerer", t.answerer),
+    attr("langfuse.trace.metadata.threshold", String(t.threshold)),
+    ...Object.entries(t.metadata ?? {}).map(([k, v]) => attr(`langfuse.trace.metadata.${k}`, v)),
+  ];
+  const span = (name: string, spanId: string, parent: string | undefined, start: number, end: number, attributes: Attr[]) => ({
+    traceId,
+    spanId,
+    ...(parent ? { parentSpanId: parent } : {}),
+    name,
+    kind: 1,
+    startTimeUnixNano: nanos(start),
+    endTimeUnixNano: nanos(end),
+    attributes: [...traceAttrs, ...attributes],
+    status: {},
+  });
+  const spans = [
+    span("ask", rootId, undefined, t.timing.start, t.timing.end, [
+      attr("langfuse.observation.type", "chain"),
+      attr("langfuse.observation.input", json({ question: t.question })),
+      attr("langfuse.observation.output", json({ answer: t.answer, noAnswer: t.noAnswer, decidedBy: t.decidedBy })),
+    ]),
+    span("search", ids.span(), rootId, t.timing.start, t.timing.searched, [
+      attr("langfuse.observation.type", "retriever"),
+      attr("langfuse.observation.input", json({ question: t.question })),
+      attr("langfuse.observation.output", json({ sources, topScore: sources[0]?.score ?? 0, passedFilter: t.decidedBy === "ai" })),
+    ]),
   ];
   if (t.decidedBy === "ai") {
-    events.push({
-      id: id(),
-      timestamp: iso(t.timing.searched),
-      type: "generation-create",
-      body: {
-        id: id(),
-        traceId,
-        name: "answer",
-        model: t.answerer,
-        startTime: iso(t.timing.searched),
-        endTime: iso(t.timing.end),
-        input: { question: t.question, sources: sources.map((s) => `[${s.n}] ${s.doc} / ${s.heading}`) },
-        output: t.answer,
-      },
-    });
+    spans.push(
+      span("answer", ids.span(), rootId, t.timing.searched, t.timing.end, [
+        attr("langfuse.observation.type", "generation"),
+        attr("langfuse.observation.model.name", t.answerer),
+        attr("langfuse.observation.input", json({ question: t.question, sources: sources.map((s) => `[${s.n}] ${s.doc} / ${s.heading}`) })),
+        attr("langfuse.observation.output", t.answer),
+      ]),
+    );
   }
-  return { batch: events };
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [attr("service.name", "salon-manual-qa")] },
+        scopeSpans: [{ scope: { name: "salon-manual-qa" }, spans }],
+      },
+    ],
+  };
 }
 
 export async function recordAskTrace(t: AskTrace, fetchImpl: typeof fetch = fetch, env: Env = process.env): Promise<boolean> {
   const cfg = langfuseConfig(env);
   if (!cfg) return false;
   try {
-    const res = await fetchImpl(`${cfg.baseUrl}/api/public/ingestion`, {
+    const res = await fetchImpl(`${cfg.baseUrl}/api/public/otel/v1/traces`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: cfg.auth },
-      body: JSON.stringify(buildIngestionBatch(t)),
+      headers: { "content-type": "application/json", ...cfg.headers },
+      body: JSON.stringify(buildOtlpPayload(t)),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) console.warn(`Langfuse への記録に失敗：${res.status}`);
+    if (!res.ok) console.warn(`Langfuse への記録に失敗：${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
     return res.ok;
   } catch (e) {
     console.warn(`Langfuse への記録に失敗：${String(e)}`);

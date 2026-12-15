@@ -1,7 +1,7 @@
 # Allow-lists for scripts\runner.ps1. Re-read on every request.
 # Only the commands below can run. Never add a job that takes free-form input.
 
-$AllowedEnv = @("ANSWER_PROVIDER", "ANSWER_MODEL_ID", "EMBED_MODEL_ID", "EMBEDDER", "EVIDENCE_THRESHOLD", "PROMPTFOO_GRADER", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL", "CHUNK_MODE", "GLOSSARY", "LEXICAL_WEIGHT", "ALERT_EMAIL")
+$AllowedEnv = @("ANSWER_PROVIDER", "ANSWER_MODEL_ID", "EMBED_MODEL_ID", "EMBEDDER", "EVIDENCE_THRESHOLD", "PROMPTFOO_GRADER", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL", "LANGFUSE_PROJECT_ID", "CHUNK_MODE", "GLOSSARY", "LEXICAL_WEIGHT", "ALERT_EMAIL")
 
 function Get-JobCommands([string]$name, [string]$arg) {
   switch ($name) {

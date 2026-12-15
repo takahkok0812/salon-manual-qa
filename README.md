@@ -106,7 +106,9 @@ AWSにつながずに流れだけ試すときは `$env:EMBEDDER="local"; $env:AN
 
 - 画面からの質問は `live`、評価（`npm run eval:answers`）は `eval` のタグで分けて見られます。
 - 送るのは質問・回答・検索結果・ロール（スタッフ／店長）だけで、ユーザーIDは送りません。
-- 送り先の既定はクラウド版（`https://cloud.langfuse.com`）。別のリージョンや自前のサーバーは `LANGFUSE_BASE_URL` で指定します。
+- 送り先の既定はクラウド版（`https://cloud.langfuse.com`）。別のリージョンや自前のサーバーは `LANGFUSE_BASE_URL` で指定します（日本リージョンは `https://jp.cloud.langfuse.com`）。
+- 送り方は OpenTelemetry（`/api/public/otel/v1/traces`）です。旧来の `/api/public/ingestion` は Langfuse Cloud で廃止され、410 が返ります。
+- `LANGFUSE_PUBLIC_KEY` は `pk-lf-` の公開鍵でも、Langfuse の画面が出す .env の値（プロジェクトID）でも動きます。プロジェクトIDは `LANGFUSE_PROJECT_ID` に分けて書いてもかまいません。
 - 送れなくても回答は止めません（1.5秒で打ち切り、ログに警告を出すだけ）。
 
 ### 決まったコマンドを、ファイル経由で実行する（任意）
