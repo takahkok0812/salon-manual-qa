@@ -34,7 +34,12 @@ export async function POST(request: Request) {
 
   const embedder = createEmbedder();
   const items = visibleTo(await getIndexItems(embedder), session.sub);
-  const result = await ask(q.question, { items, embedder, answerer: createAnswerer() });
+  const result = await ask(q.question, {
+    items,
+    embedder,
+    answerer: createAnswerer(),
+    trace: { tags: ["live"], metadata: { role: session.role } },
+  });
   const log = await getQuestionLog().add({
     user: session.sub,
     role: session.role,
