@@ -1,7 +1,7 @@
 # Allow-lists for scripts\runner.ps1. Re-read on every request.
 # Only the commands below can run. Never add a job that takes free-form input.
 
-$AllowedEnv = @("ANSWER_PROVIDER", "ANSWER_MODEL_ID", "EMBED_MODEL_ID", "EMBEDDER", "EVIDENCE_THRESHOLD", "CHUNK_MODE", "GLOSSARY", "LEXICAL_WEIGHT", "ALERT_EMAIL")
+$AllowedEnv = @("ANSWER_PROVIDER", "ANSWER_MODEL_ID", "EMBED_MODEL_ID", "EMBEDDER", "EVIDENCE_THRESHOLD", "PROMPTFOO_GRADER", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL", "CHUNK_MODE", "GLOSSARY", "LEXICAL_WEIGHT", "ALERT_EMAIL")
 
 function Get-JobCommands([string]$name, [string]$arg) {
   switch ($name) {
@@ -14,6 +14,7 @@ function Get-JobCommands([string]$name, [string]$arg) {
       if ($arg -match '^\d{1,2}$') { $n = [int]$arg }
       return ,@("npm run eval -- --answer $n")
     }
+    "eval-answers" { return ,@("npm run eval:answers") }
     "models"      { return ,@("npm run models") }
     "demo"        { return ,@("npm run demo:build") }
     "whoami"      { return ,@("aws sts get-caller-identity") }

@@ -1,0 +1,15 @@
+# 回答の評価（promptfoo）。検索の順位の評価は scripts/eval.ts、ここでは「回答の中身」を見る。
+#   npm run eval:answers   … 27問を回答させて採点し、.data/promptfoo-latest.html に結果を保存
+#   npm run eval:view      … ブラウザで結果の表を開く（過去の結果との比較もできる）
+description: salon-manual-qa 回答の評価
+prompts:
+  - "{{question}}"
+providers:
+  - file://provider.ts
+tests: file://tests.ts
+evaluateOptions:
+  maxConcurrency: 2
+env:
+  PROMPTFOO_DISABLE_TELEMETRY: "1"
+  PROMPTFOO_DISABLE_UPDATE: "1"
+  PROMPTFOO_DISABLE_SHARING: "1"

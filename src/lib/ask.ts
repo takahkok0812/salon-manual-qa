@@ -3,6 +3,7 @@ import { MAX_QUESTION_LENGTH, type AskResult } from "./demo";
 import type { Embedder } from "./embed";
 import { NO_ANSWER } from "./prompt";
 import { DEFAULT_EVIDENCE_THRESHOLD, hybridSearch, type StoredChunk } from "./search";
+import { recordAskTrace } from "./trace";
 
 export { MAX_QUESTION_LENGTH, type AskResult };
 const K = 3;
@@ -19,16 +20,39 @@ export function normalizeQuestion(raw: unknown): { ok: true; question: string } 
 /** 検索→（根拠があれば）回答。公開デモの事前回答と同じ形で返す。 */
 export async function ask(
   question: string,
-  deps: { items: StoredChunk[]; embedder: Embedder; answerer: Answerer; threshold?: number },
+  deps: {
+    items: StoredChunk[];
+    embedder: Embedder;
+    answerer: Answerer;
+    threshold?: number;
+    /** Langfuse に送る記録のタグと属性（LANGFUSE_* が設定されているときだけ送る） */
+    trace?: { tags?: string[]; metadata?: Record<string, string> };
+  },
 ): Promise<AskResult> {
+  const threshold = deps.threshold ?? DEFAULT_EVIDENCE_THRESHOLD;
+  const start = Date.now();
   const hits = hybridSearch(deps.items, await deps.embedder.embed(question), question, K);
-  const res = await answerWithEvidence(deps.answerer, question, hits, deps.threshold ?? DEFAULT_EVIDENCE_THRESHOLD);
+  const searched = Date.now();
+  const res = await answerWithEvidence(deps.answerer, question, hits, threshold);
   const noAnswer = res.text.includes(NO_ANSWER);
+  const decidedBy = res.answered ? "ai" : "filter";
+  await recordAskTrace({
+    question,
+    answer: res.text.trim(),
+    noAnswer,
+    decidedBy,
+    hits,
+    threshold,
+    embedder: deps.embedder.name,
+    answerer: deps.answerer.name,
+    timing: { start, searched, end: Date.now() },
+    ...deps.trace,
+  });
   return {
     question,
     answer: res.text.trim(),
     noAnswer,
-    decidedBy: res.answered ? "ai" : "filter",
+    decidedBy,
     sources: noAnswer ? [] : hits.map((h, i) => ({ n: i + 1, docTitle: h.chunk.docTitle, heading: h.chunk.heading, text: h.chunk.text })),
   };
 }

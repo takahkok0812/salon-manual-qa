@@ -12,6 +12,8 @@
     "e2e": "playwright test",
     "index": "tsx scripts/build-index.ts",
     "eval": "tsx scripts/eval.ts",
+    "eval:answers": "npx -y promptfoo@0.128.0 eval -c promptfoo/promptfooconfig.yaml --no-cache -o .data/promptfoo-latest.html",
+    "eval:view": "npx -y promptfoo@0.128.0 view",
     "models": "tsx scripts/models.ts",
     "demo:build": "tsx scripts/build-demo.ts",
     "aws:upload": "tsx scripts/aws-samples.ts upload",

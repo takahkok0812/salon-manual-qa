@@ -82,10 +82,37 @@ AWSを呼ばずに流れだけ試すときは `$env:EMBEDDER="local"` を付け�
 
 回答に使うモデルは `ANSWER_PROVIDER`（`bedrock` または `anthropic`）と `ANSWER_MODEL_ID` で切り替えます。`anthropic` のときは `ANTHROPIC_API_KEY` も設定します。
 
+### 回答の中身を評価する（promptfoo）
+
+検索の順位（`npm run eval`）とは別に、回答の文そのものを [promptfoo](https://www.promptfoo.dev/) で採点します。質問は同じ `samples/eval/questions.json` から作ります（`promptfoo/tests.ts`）。
+
+```powershell
+$env:ANSWER_MODEL_ID="<npm run models で出たID>"
+$env:PROMPTFOO_GRADER="bedrock:<採点に使うモデルID>"   # 省略すると要点の採点だけ飛ばす（費用がかからない）
+npm run eval:answers   # 全問を、画面と同じ ask()（検索→ふるい分け→回答）で答えさせて採点 → .data/promptfoo-latest.html
+npm run eval:view      # 結果の表をブラウザで開く（過去の実行との比較もできる）
+```
+
+| 種類 | 見ること |
+|---|---|
+| 記載なし | 決まり文句（「マニュアルに記載がありません…」）を返したか |
+| 答えあり | 決まり文句を返していないか、根拠の番号 `[1]` を付けたか、要点（`answer_points`）を満たし資料にない手順を足していないか（`PROMPTFOO_GRADER` があるときだけAIが採点） |
+
+AWSにつながずに流れだけ試すときは `$env:EMBEDDER="local"; $env:ANSWER_PROVIDER="fake"` を付けます（このときの点数は意味を持ちません）。
+
+### 質問ごとの記録（Langfuse、任意）
+
+`LANGFUSE_PUBLIC_KEY` と `LANGFUSE_SECRET_KEY` を設定すると、質問1回ごとに「どの区切りが何点で取れたか（検索）」「ふるい分けを通ったか」「AIが何を答えたか（回答）」と、それぞれにかかった時間を [Langfuse](https://langfuse.com/) に送ります（`src/lib/trace.ts`）。設定しなければ何も送りません。
+
+- 画面からの質問は `live`、評価（`npm run eval:answers`）は `eval` のタグで分けて見られます。
+- 送るのは質問・回答・検索結果・ロール（スタッフ／店長）だけで、ユーザーIDは送りません。
+- 送り先の既定はクラウド版（`https://cloud.langfuse.com`）。別のリージョンや自前のサーバーは `LANGFUSE_BASE_URL` で指定します。
+- 送れなくても回答は止めません（1.5秒で打ち切り、ログに警告を出すだけ）。
+
 ### 決まったコマンドを、ファイル経由で実行する（任意）
 
 `npm run runner` を起動しておくと、`.data/request.txt` に書かれたジョブを1つずつ実行し、ログを `.data/run-latest.md` に残します。
-実行できるのは `scripts/runner.ps1` に書いた決まったコマンド（pull / ci / index / eval / eval-answer N / models / whoami / check / update）だけです。
+実行できるのは `scripts/runner.ps1` に書いた決まったコマンド（pull / ci / index / eval / eval-answer N / eval-answers / models / whoami / check / update）だけです。
 環境変数は `.data/runner.env`（`ANSWER_MODEL_ID=...` などの行）から、許可したキーだけを読み込みます。
 
 ### ログインして自由に質問する（手元で）
@@ -103,7 +130,7 @@ npm run dev   # http://localhost:3000/chat
 
 ### AWS Amplify の環境変数
 
-`CHUNKS_TABLE`・`QUESTION_LOG_TABLE`・`DOCUMENTS_BUCKET`（スタックの出力の名前）、`EMBED_MODEL_ID`、`ANSWER_PROVIDER`・`ANSWER_MODEL_ID`、`DAILY_QUESTION_LIMIT`・`GLOBAL_DAILY_LIMIT`、`SESSION_SECRET`（ランダムな64文字）。
+`CHUNKS_TABLE`・`QUESTION_LOG_TABLE`・`DOCUMENTS_BUCKET`（スタックの出力の名前）、`EMBED_MODEL_ID`、`ANSWER_PROVIDER`・`ANSWER_MODEL_ID`、`DAILY_QUESTION_LIMIT`・`GLOBAL_DAILY_LIMIT`、`SESSION_SECRET`（ランダムな64文字）。Langfuse に記録するときは `LANGFUSE_PUBLIC_KEY`・`LANGFUSE_SECRET_KEY`（と必要なら `LANGFUSE_BASE_URL`）。
 ビルド時に `.env.production` へ書き出す（`amplify.yml`）ため、変数を変えたら「再デプロイ」ではなく新しいビルドが必要です。
 
 ## 開発
@@ -138,6 +165,9 @@ src/lib/chunk.ts     Markdownを見出しごとに分割
 src/lib/search.ts    類似度計算・検索の差し替え口・根拠の有無の判定
 src/lib/prompt.ts    Claudeに渡すプロンプト
 src/lib/embed.ts     埋め込み（Bedrock Titan／AWSを呼ばない簡易版）
+src/lib/trace.ts     質問ごとの記録を Langfuse に送る（任意）
+promptfoo/           回答の中身の評価（promptfoo の設定・質問の読み込み・回答側）
+.claude/skills/      Claude Code 用の手順（rag-eval：評価を回して差をまとめる、eval-question：評価の質問を足す・直す）
 src/lib/answer.ts    回答（Bedrock Converse／Claude API）と、根拠がないときはAIを呼ばない処理
 src/lib/evaluate.ts  検索の評価（上位k件の正解率・しきい値の候補）
 scripts/             索引づくり・評価・モデル一覧のスクリプト
