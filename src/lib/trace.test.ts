@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Hit } from "./search";
-import { buildIngestionBatch, langfuseConfig, recordAskTrace, type AskTrace } from "./trace";
+import { buildOtlpPayload, langfuseConfig, recordAskTrace, type AskTrace } from "./trace";
 
 const hit = (docId: string, heading: string, score: number): Hit => ({
   chunk: { chunkId: `${docId}#${heading}`, docId, docTitle: docId, heading, text: "本文" },
@@ -23,40 +23,52 @@ const base: AskTrace = {
 describe("langfuseConfig", () => {
   it("鍵が2つそろっていなければ送らない", () => {
     expect(langfuseConfig({})).toBeNull();
-    expect(langfuseConfig({ LANGFUSE_PUBLIC_KEY: "pk" })).toBeNull();
+    expect(langfuseConfig({ LANGFUSE_PUBLIC_KEY: "pk-lf-1" })).toBeNull();
+    expect(langfuseConfig({ LANGFUSE_SECRET_KEY: "sk" })).toBeNull();
   });
 
-  it("送り先の既定はクラウド版で、末尾の / は落とす", () => {
-    expect(langfuseConfig({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" })?.baseUrl).toBe("https://cloud.langfuse.com");
-    const c = langfuseConfig({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk", LANGFUSE_BASE_URL: "https://us.cloud.langfuse.com/" });
-    expect(c?.baseUrl).toBe("https://us.cloud.langfuse.com");
-    expect(c?.auth).toBe(`Basic ${Buffer.from("pk:sk").toString("base64")}`);
+  it("pk-lf- の公開鍵なら Basic 認証。送り先の既定はクラウド版で、末尾の / は落とす", () => {
+    expect(langfuseConfig({ LANGFUSE_PUBLIC_KEY: "pk-lf-1", LANGFUSE_SECRET_KEY: "sk" })?.baseUrl).toBe("https://cloud.langfuse.com");
+    const c = langfuseConfig({ LANGFUSE_PUBLIC_KEY: "pk-lf-1", LANGFUSE_SECRET_KEY: "sk", LANGFUSE_BASE_URL: "https://jp.cloud.langfuse.com/" });
+    expect(c?.baseUrl).toBe("https://jp.cloud.langfuse.com");
+    expect(c?.headers).toEqual({ authorization: `Basic ${Buffer.from("pk-lf-1:sk").toString("base64")}`, "x-langfuse-ingestion-version": "4" });
+  });
+
+  it("プロジェクトIDなら Bearer 認証＋langfuse-project-id", () => {
+    const want = { authorization: "Bearer sk", "langfuse-project-id": "cmx1", "x-langfuse-ingestion-version": "4" };
+    expect(langfuseConfig({ LANGFUSE_PUBLIC_KEY: "cmx1", LANGFUSE_SECRET_KEY: "sk" })?.headers).toEqual(want);
+    expect(langfuseConfig({ LANGFUSE_PUBLIC_KEY: "pk-lf-1", LANGFUSE_PROJECT_ID: "cmx1", LANGFUSE_SECRET_KEY: "sk" })?.headers).toEqual(want);
   });
 });
 
-describe("buildIngestionBatch", () => {
+describe("buildOtlpPayload", () => {
   let n = 0;
-  const id = () => `id${++n}`;
+  const ids = { trace: () => "t".repeat(32), span: () => `s${++n}`.padStart(16, "0") };
+  const spansOf = (t: AskTrace) => buildOtlpPayload(t, ids).resourceSpans[0].scopeSpans[0].spans;
+  const attrOf = (s: { attributes: { key: string; value: unknown }[] }, k: string) => s.attributes.find((a) => a.key === k)?.value;
 
-  it("AIが答えたときは trace・検索・回答の3件を作り、検索の点数と時間を残す", () => {
-    const { batch } = buildIngestionBatch(base, id);
-    expect(batch.map((e) => e.type)).toEqual(["trace-create", "span-create", "generation-create"]);
-    const traceId = batch[0].body.id;
-    expect(batch[1].body.traceId).toBe(traceId);
-    expect(batch[2].body.traceId).toBe(traceId);
-    expect(batch[1].body.output).toMatchObject({ topScore: 0.6123, passedFilter: true });
-    expect(batch[2].body).toMatchObject({ model: "fake", startTime: new Date(1_200).toISOString(), endTime: new Date(1_900).toISOString() });
-    expect(batch[0].body.tags).toEqual(["eval"]);
+  it("AIが答えたときは ask・search・answer の3つを作り、同じ trace にぶら下げる", () => {
+    const spans = spansOf(base);
+    expect(spans.map((s) => s.name)).toEqual(["ask", "search", "answer"]);
+    expect(new Set(spans.map((s) => s.traceId)).size).toBe(1);
+    expect(spans[1].parentSpanId).toBe(spans[0].spanId);
+    expect(spans[2].parentSpanId).toBe(spans[0].spanId);
+    expect(attrOf(spans[2], "langfuse.observation.type")).toEqual({ stringValue: "generation" });
+    expect(attrOf(spans[2], "langfuse.observation.model.name")).toEqual({ stringValue: "fake" });
+    expect(spans[2].startTimeUnixNano).toBe("1200000000");
+    expect(spans[2].endTimeUnixNano).toBe("1900000000");
+    const out = JSON.parse((attrOf(spans[1], "langfuse.observation.output") as { stringValue: string }).stringValue);
+    expect(out).toMatchObject({ topScore: 0.6123, passedFilter: true });
+    expect(attrOf(spans[0], "langfuse.trace.tags")).toEqual({ arrayValue: { values: [{ stringValue: "eval" }] } });
   });
 
   it("ふるい分けで答えなかったときは回答の記録を作らない", () => {
-    const { batch } = buildIngestionBatch({ ...base, decidedBy: "filter", noAnswer: true }, id);
-    expect(batch.map((e) => e.type)).toEqual(["trace-create", "span-create"]);
+    expect(spansOf({ ...base, decidedBy: "filter", noAnswer: true }).map((s) => s.name)).toEqual(["ask", "search"]);
   });
 });
 
 describe("recordAskTrace", () => {
-  const env = { LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" };
+  const env = { LANGFUSE_PUBLIC_KEY: "pk-lf-1", LANGFUSE_SECRET_KEY: "sk" };
 
   it("鍵がなければ通信しない", async () => {
     const f = vi.fn();
@@ -64,13 +76,13 @@ describe("recordAskTrace", () => {
     expect(f).not.toHaveBeenCalled();
   });
 
-  it("取り込みAPIに1回だけ送る", async () => {
-    const f = vi.fn(async () => new Response("{}", { status: 207 }));
+  it("OpenTelemetry の受け口に1回だけ送る", async () => {
+    const f = vi.fn(async () => new Response("{}", { status: 200 }));
     expect(await recordAskTrace(base, f as unknown as typeof fetch, env)).toBe(true);
     expect(f).toHaveBeenCalledTimes(1);
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://cloud.langfuse.com/api/public/ingestion");
-    expect(JSON.parse(String(init.body)).batch).toHaveLength(3);
+    expect(url).toBe("https://cloud.langfuse.com/api/public/otel/v1/traces");
+    expect(JSON.parse(String(init.body)).resourceSpans[0].scopeSpans[0].spans).toHaveLength(3);
   });
 
   it("送れなくても例外にしない（回答を止めない）", async () => {
