@@ -105,6 +105,7 @@ AWSにつながずに流れだけ試すときは `$env:EMBEDDER="local"; $env:AN
 `LANGFUSE_PUBLIC_KEY` と `LANGFUSE_SECRET_KEY` を設定すると、質問1回ごとに「どの区切りが何点で取れたか（検索）」「ふるい分けを通ったか」「AIが何を答えたか（回答）」と、それぞれにかかった時間を [Langfuse](https://langfuse.com/) に送ります（`src/lib/trace.ts`）。設定しなければ何も送りません。
 
 - 画面からの質問は `live`、評価（`npm run eval:answers`）は `eval` のタグで分けて見られます。
+- 回答の👍👎は、同じ質問の記録に点数 `helpful`（1＝役に立った／0＝立たなかった）として付きます。trace ID は質問IDから決めるので、別に保存はしていません。Langfuse の Scores で、外した回答だけを絞り込めます。
 - 送るのは質問・回答・検索結果・ロール（スタッフ／店長）だけで、ユーザーIDは送りません。
 - 送り先の既定はクラウド版（`https://cloud.langfuse.com`）。別のリージョンや自前のサーバーは `LANGFUSE_BASE_URL` で指定します（日本リージョンは `https://jp.cloud.langfuse.com`）。
 - 送り方は OpenTelemetry（`/api/public/otel/v1/traces`）です。旧来の `/api/public/ingestion` は Langfuse Cloud で廃止され、410 が返ります。

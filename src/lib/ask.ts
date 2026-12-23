@@ -26,7 +26,7 @@ export async function ask(
     answerer: Answerer;
     threshold?: number;
     /** Langfuse に送る記録のタグと属性（LANGFUSE_* が設定されているときだけ送る） */
-    trace?: { tags?: string[]; metadata?: Record<string, string> };
+    trace?: { tags?: string[]; metadata?: Record<string, string>; traceId?: string };
   },
 ): Promise<AskResult> {
   const threshold = deps.threshold ?? DEFAULT_EVIDENCE_THRESHOLD;

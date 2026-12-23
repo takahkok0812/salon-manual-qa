@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Hit } from "./search";
-import { buildOtlpPayload, langfuseConfig, recordAskTrace, type AskTrace } from "./trace";
+import { buildOtlpPayload, langfuseConfig, recordAskTrace, recordFeedbackScore, traceIdFor, type AskTrace } from "./trace";
 
 const hit = (docId: string, heading: string, score: number): Hit => ({
   chunk: { chunkId: `${docId}#${heading}`, docId, docTitle: docId, heading, text: "本文" },
@@ -91,6 +91,46 @@ describe("recordAskTrace", () => {
       throw new Error("network");
     });
     expect(await recordAskTrace(base, f as unknown as typeof fetch, env)).toBe(false);
+    warn.mockRestore();
+  });
+});
+
+describe("traceIdFor", () => {
+  it("質問IDから毎回同じ32桁の16進を作る", () => {
+    expect(traceIdFor("q#a")).toMatch(/^[0-9a-f]{32}$/);
+    expect(traceIdFor("q#a")).toBe(traceIdFor("q#a"));
+    expect(traceIdFor("q#a")).not.toBe(traceIdFor("q#b"));
+  });
+
+  it("決めた trace ID を記録に使う", () => {
+    const spans = buildOtlpPayload({ ...base, traceId: traceIdFor("q#a") }).resourceSpans[0].scopeSpans[0].spans;
+    expect(spans.every((s) => s.traceId === traceIdFor("q#a"))).toBe(true);
+  });
+});
+
+describe("recordFeedbackScore", () => {
+  const env = { LANGFUSE_PUBLIC_KEY: "cmx1", LANGFUSE_SECRET_KEY: "sk", LANGFUSE_BASE_URL: "https://jp.cloud.langfuse.com" };
+
+  it("鍵がなければ通信しない", async () => {
+    const f = vi.fn();
+    expect(await recordFeedbackScore("t1", true, f as unknown as typeof fetch, {})).toBe(false);
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("点数の受け口に helpful を 1/0 で送り、IDを固定して付け直しを上書きにする", async () => {
+    const f = vi.fn(async () => new Response("{}", { status: 200 }));
+    expect(await recordFeedbackScore("t1", false, f as unknown as typeof fetch, env)).toBe(true);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://jp.cloud.langfuse.com/api/public/scores");
+    expect(JSON.parse(String(init.body))).toEqual({ id: "t1-helpful", traceId: "t1", name: "helpful", value: 0, dataType: "BOOLEAN" });
+    expect((init.headers as Record<string, string>)["langfuse-project-id"]).toBe("cmx1");
+  });
+
+  it("送れなくても例外にしない", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = vi.fn(async () => new Response("bad", { status: 500 }));
+    expect(await recordFeedbackScore("t1", true, f as unknown as typeof fetch, env)).toBe(false);
+    expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
 });
