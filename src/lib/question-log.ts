@@ -30,8 +30,8 @@ export interface QuestionLogStore {
   add(r: NewRecord): Promise<QuestionRecord>;
   /** 本人の質問にだけ評価をつけられる。見つからない・本人でなければ false。 */
   setFeedback(questionId: string, user: string, helpful: boolean): Promise<boolean>;
-  /** 答えられなかった質問と、役に立たなかった回答（新しい順）。 */
-  listUnresolved(limit: number): Promise<QuestionRecord[]>;
+  /** その人の質問のうち、答えられなかったものと役に立たなかったもの（新しい順）。 */
+  listUnresolved(user: string, limit: number): Promise<QuestionRecord[]>;
 }
 
 const isUnresolved = (r: QuestionRecord) => r.noAnswer || r.helpful === false;
@@ -50,8 +50,8 @@ export class MemoryQuestionLog implements QuestionLogStore {
     r.helpful = helpful;
     return true;
   }
-  async listUnresolved(limit: number) {
-    return [...this.items.values()].filter(isUnresolved).sort(newest).slice(0, limit);
+  async listUnresolved(user: string, limit: number) {
+    return [...this.items.values()].filter((r) => r.user === user && isUnresolved(r)).sort(newest).slice(0, limit);
   }
 }
 
@@ -85,7 +85,7 @@ export class DynamoQuestionLog implements QuestionLogStore {
     }
   }
 
-  async listUnresolved(limit: number) {
+  async listUnresolved(user: string, limit: number) {
     // デモの規模（多くて数百件）なので Scan で足りる。件数が増えたら日付のGSIを足す
     const out: QuestionRecord[] = [];
     let key: Record<string, unknown> | undefined;
@@ -94,8 +94,9 @@ export class DynamoQuestionLog implements QuestionLogStore {
         new ScanCommand({
           TableName: this.table,
           ExclusiveStartKey: key,
-          FilterExpression: "begins_with(questionId, :p) AND (noAnswer = :t OR helpful = :f)",
-          ExpressionAttributeValues: { ":p": "q#", ":t": true, ":f": false },
+          FilterExpression: "begins_with(questionId, :p) AND #u = :u AND (noAnswer = :t OR helpful = :f)",
+          ExpressionAttributeNames: { "#u": "user" },
+          ExpressionAttributeValues: { ":p": "q#", ":u": user, ":t": true, ":f": false },
         }),
       );
       out.push(...((res.Items ?? []) as QuestionRecord[]));

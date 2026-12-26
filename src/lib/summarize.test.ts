@@ -58,6 +58,15 @@ describe("parseSummary", () => {
 });
 
 describe("summarizeMemo", () => {
+  it("短い発話が多く並んでも、最後の文まで渡す（かぶれた経験を「記載なし」にしない）", async () => {
+    const last = "カラー剤でかぶれたことがあります";
+    const memo = [...Array.from({ length: 60 }, () => "はい"), last].join("\n");
+    expect(normalizeMemo(memo).ok).toBe(true);
+    const r = await summarizeMemo(memo, fakeGenerate);
+    expect(r.sentences).toHaveLength(61);
+    expect(r.fields.find((f) => f.label === "注意すること")).toEqual({ label: "注意すること", text: last, sources: [61] });
+  });
+
   it("文ごとの番号つきで渡し、結果に文の一覧を添える", async () => {
     let prompt = "";
     const r = await summarizeMemo("短くしたいです。毛先の傷みが気になります。", async (system, user) => {

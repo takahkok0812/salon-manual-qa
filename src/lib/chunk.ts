@@ -7,7 +7,7 @@ export type Chunk = {
   heading: string;
   /** 本文（見出しを除く） */
   text: string;
-  /** docId と heading から作る一意なID */
+  /** docId と heading から作る一意なID（同じ見出しが2回目以降に出たら ~2, ~3 … を付ける） */
   chunkId: string;
   /** 箇条書き1項目の区切りのとき、元になった見出しの区切りのID（検索ではこの親の全文をAIに渡す） */
   parentId?: string;
@@ -37,6 +37,7 @@ export function splitMarkdown(docId: string, markdown: string, maxChars = 800): 
   }
 
   const chunks: Chunk[] = [];
+  const used = new Set<string>();
   for (const s of sections) {
     const text = s.body.join("\n").trim();
     if (!text) continue;
@@ -48,11 +49,19 @@ export function splitMarkdown(docId: string, markdown: string, maxChars = 800): 
         docTitle,
         heading: s.heading,
         text: part,
-        chunkId: `${docId}::${s.heading}${suffix}`,
+        chunkId: uniqueId(`${docId}::${s.heading}${suffix}`, used),
       });
     });
   }
   return chunks;
+}
+
+/** base がすでに使われていれば ~2, ~3 … を付けて、重ならないIDにする（保存先のキーなので、重なると取り込みが失敗する）。 */
+function uniqueId(base: string, used: Set<string>): string {
+  let id = base;
+  for (let n = 2; used.has(id); n++) id = `${base}~${n}`;
+  used.add(id);
+  return id;
 }
 
 function splitByLength(text: string, maxChars: number): string[] {
@@ -79,11 +88,12 @@ function splitByLength(text: string, maxChars: number): string[] {
  */
 export function withLineChunks(chunks: Chunk[]): Chunk[] {
   const out: Chunk[] = [];
+  const used = new Set(chunks.map((c) => c.chunkId));
   for (const c of chunks) {
     out.push(c);
     const items = splitBulletItems(c.text);
     if (items.length < 2) continue;
-    items.forEach((text, i) => out.push({ ...c, text, chunkId: `${c.chunkId}::${i + 1}`, parentId: c.chunkId }));
+    items.forEach((text, i) => out.push({ ...c, text, chunkId: uniqueId(`${c.chunkId}::${i + 1}`, used), parentId: c.chunkId }));
   }
   return out;
 }

@@ -4,10 +4,10 @@
  */
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { BatchWriteCommand, DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { S3Event } from "aws-lambda";
 import type { GlossaryTerm } from "../../src/lib/chunk";
-import { buildItems, deleteDocChunks, docIdFromKey } from "../../src/lib/ingest";
+import { buildItems, docIdFromKey, replaceDocChunks } from "../../src/lib/ingest";
 import { BedrockTitanEmbedder } from "../../src/lib/embed";
 
 const s3 = new S3Client({});
@@ -40,17 +40,7 @@ export async function handler(event: S3Event): Promise<void> {
     const glossary = await loadGlossary(bucket);
     const items = await buildItems(docId, body, embedder, glossary);
 
-    // 作り直し：前の版で消えた見出しの区切りが残らないよう、先に同じ文書の区切りを消す
-    const removed = await deleteDocChunks(ddb, TABLE, docId);
-
-    // BatchWrite は25件ずつ
-    for (let i = 0; i < items.length; i += 25) {
-      await ddb.send(
-        new BatchWriteCommand({
-          RequestItems: { [TABLE]: items.slice(i, i + 25).map((Item) => ({ PutRequest: { Item } })) },
-        }),
-      );
-    }
+    const removed = await replaceDocChunks(ddb, TABLE, docId, items);
     console.log(JSON.stringify({ msg: "ingested", docId, chunks: items.length, removed }));
   }
 }

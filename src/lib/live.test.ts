@@ -65,6 +65,13 @@ describe("ask", () => {
 
 describe("question log", async () => {
   const { MemoryQuestionLog } = await import("./question-log");
+  it("一覧に、ほかの人の質問は出ない", async () => {
+    const log = new MemoryQuestionLog();
+    await log.add({ role: "staff", decidedBy: "ai", headings: [], user: "u1", question: "来月、通院のため休みたい", noAnswer: true });
+    expect(await log.listUnresolved("u2", 10)).toEqual([]);
+    expect(await log.listUnresolved("u1", 10)).toHaveLength(1);
+  });
+
   it("記載なしと「役に立たなかった」だけを新しい順に返し、評価は本人の質問にだけつけられる", async () => {
     const log = new MemoryQuestionLog();
     const base = { role: "staff" as const, decidedBy: "ai" as const, headings: [] };
@@ -76,7 +83,7 @@ describe("question log", async () => {
     expect(await log.setFeedback("q#none", "u1", true)).toBe(false);
     const c = await log.add({ ...base, questionId: "q#fixed", user: "u1", question: "社割は？", noAnswer: false });
     expect(c.questionId).toBe("q#fixed");
-    const list = await log.listUnresolved(10);
+    const list = await log.listUnresolved("u1", 10);
     expect(list.map((r) => r.questionId).sort()).toEqual([a.questionId, b.questionId].sort());
   });
 });

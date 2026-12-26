@@ -60,19 +60,43 @@ export async function buildItems(
   return items;
 }
 
-/** その文書の区切りをすべて消す（作り直しの前と、文書の削除で使う）。件数が少ないので Scan で探す。 */
-export async function deleteDocChunks(ddb: DynamoDBDocumentClient, table: string, docId: string): Promise<number> {
+type WriteRequest = { PutRequest: { Item: Record<string, unknown> } } | { DeleteRequest: { Key: { chunkId: string } } };
+
+const WRITE_ATTEMPTS = 5;
+
+/** 25件ずつ書き込む。DynamoDB が処理しきれずに返した分（UnprocessedItems）は間をあけて送り直し、それでも残れば例外にする。 */
+async function batchWrite(ddb: DynamoDBDocumentClient, table: string, requests: WriteRequest[]): Promise<void> {
+  for (let i = 0; i < requests.length; i += 25) {
+    let pending = requests.slice(i, i + 25);
+    for (let attempt = 0; pending.length > 0; attempt++) {
+      if (attempt === WRITE_ATTEMPTS) throw new Error(`DynamoDB に書き込めない区切りが ${pending.length} 件残りました`);
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 50 * 2 ** attempt));
+      const res = await ddb.send(new BatchWriteCommand({ RequestItems: { [table]: pending } }));
+      pending = (res.UnprocessedItems?.[table] ?? []) as WriteRequest[];
+    }
+  }
+}
+
+/**
+ * 文書の区切りを新しい版に入れ替える。
+ * 先に新しい版を保存し、すべて保存できてから、前の版にしかない区切りを消す（途中で失敗しても文書が検索から消えないように）。
+ */
+export async function replaceDocChunks(ddb: DynamoDBDocumentClient, table: string, docId: string, items: StoredChunk[]): Promise<number> {
+  await batchWrite(ddb, table, items.map((Item) => ({ PutRequest: { Item } })));
+  return deleteDocChunks(ddb, table, docId, new Set(items.map((i) => i.chunkId)));
+}
+
+/** その文書の区切りを消す（keep にあるIDは残す）。件数が少ないので Scan で探す。 */
+export async function deleteDocChunks(ddb: DynamoDBDocumentClient, table: string, docId: string, keep: ReadonlySet<string> = new Set()): Promise<number> {
   const ids: string[] = [];
   let key: Record<string, unknown> | undefined;
   do {
     const res = await ddb.send(
-      new ScanCommand({ TableName: table, ExclusiveStartKey: key, ProjectionExpression: "chunkId", FilterExpression: "docId = :d", ExpressionAttributeValues: { ":d": docId } }),
+      new ScanCommand({ TableName: table, ExclusiveStartKey: key, ConsistentRead: true, ProjectionExpression: "chunkId", FilterExpression: "docId = :d", ExpressionAttributeValues: { ":d": docId } }),
     );
-    ids.push(...(res.Items ?? []).map((i) => i.chunkId as string));
+    ids.push(...(res.Items ?? []).map((i) => i.chunkId as string).filter((id) => !keep.has(id)));
     key = res.LastEvaluatedKey;
   } while (key);
-  for (let i = 0; i < ids.length; i += 25) {
-    await ddb.send(new BatchWriteCommand({ RequestItems: { [table]: ids.slice(i, i + 25).map((chunkId) => ({ DeleteRequest: { Key: { chunkId } } })) } }));
-  }
+  await batchWrite(ddb, table, ids.map((chunkId) => ({ DeleteRequest: { Key: { chunkId } } })));
   return ids.length;
 }
