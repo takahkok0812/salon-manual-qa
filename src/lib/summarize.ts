@@ -5,7 +5,6 @@
  */
 
 export const MAX_MEMO_LENGTH = 1500;
-const MAX_SENTENCES = 60;
 
 export const SUMMARY_LABELS = ["ご要望", "髪・頭皮の状態", "施術の内容", "次回の提案", "注意すること"] as const;
 export type SummaryLabel = (typeof SUMMARY_LABELS)[number];
@@ -49,7 +48,10 @@ function splitLong(sentence: string): string[] {
   return out;
 }
 
-/** 書き起こしを文に分ける。句点・感嘆符・疑問符・改行で区切り、長すぎる文は息つぎ（空白）でも区切る。 */
+/**
+ * 書き起こしを文に分ける。句点・感嘆符・疑問符・改行で区切り、長すぎる文は息つぎ（空白）でも区切る。
+ * 文の数では切り捨てない。落とした文の内容（薬剤でかぶれた経験など）が「記載なし」に見えてしまうため。長さの上限は MAX_MEMO_LENGTH で断る。
+ */
 export function splitSentences(text: string): string[] {
   return text
     .replace(/\r/g, "")
@@ -57,8 +59,7 @@ export function splitSentences(text: string): string[] {
     .split(/(?<=[。！？!?])|\n+/)
     .map((s) => s.replace(/\s+/g, " ").trim())
     .filter((s) => s.length > 0)
-    .flatMap(splitLong)
-    .slice(0, MAX_SENTENCES);
+    .flatMap(splitLong);
 }
 
 /** 文字列を整える。空・長すぎるときは理由を返す。 */

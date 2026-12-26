@@ -40,7 +40,7 @@ test("ログアウトするとログイン画面に戻る", async ({ page }) => 
   await expect(page.getByRole("button", { name: "スタッフで入る" })).toBeVisible();
 });
 
-test("店長は「役に立たなかった」回答を、答えられなかった質問の一覧で見られる", async ({ page }) => {
+test("店長は「役に立たなかった」回答を、答えられなかった質問の一覧で見られ、ほかの人には見えない", async ({ page, browser }) => {
   await page.goto("/chat");
   await page.getByRole("button", { name: "店長で入る" }).click();
   await expect(page.getByRole("heading", { name: "答えられなかった質問（店長だけ）" })).toBeVisible();
@@ -50,6 +50,16 @@ test("店長は「役に立たなかった」回答を、答えられなかっ�
   await page.getByRole("button", { name: "役に立たなかった" }).click();
   await expect(page.getByText("評価を記録しました（役に立たなかった）")).toBeVisible();
   await expect(page.getByRole("region", { name: "答えられなかった質問" }).getByText("ハサミの消毒は何で？")).toBeVisible();
+
+  // 別の人が店長で入っても、ほかの人の質問は見えない
+  const other = await browser.newPage();
+  await other.goto("/chat");
+  await other.getByRole("button", { name: "店長で入る" }).click();
+  await expect(other.getByRole("region", { name: "答えられなかった質問" }).getByText("まだありません。")).toBeVisible();
+  const res = await other.request.get("/api/unresolved");
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toEqual({ items: [] });
+  await other.close();
 });
 
 test("スタッフには答えられなかった質問の一覧が出ず、APIも403", async ({ page }) => {

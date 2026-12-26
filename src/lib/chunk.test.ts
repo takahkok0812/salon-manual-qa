@@ -21,6 +21,14 @@ describe("splitMarkdown", () => {
     expect(chunks.every((c) => c.text.length <= 800)).toBe(true);
   });
 
+  it("同じ見出しが2つあっても、区切りのIDが重ならず、項目は自分の見出しにつながる", () => {
+    const chunks = withLineChunks(splitMarkdown("doc.md", "# 規程\n## 注意\n- a\n- b\n## 手順\n本文\n## 注意\n- c\n- d"));
+    expect(new Set(chunks.map((c) => c.chunkId)).size).toBe(chunks.length);
+    const parentText = (text: string) => chunks.find((p) => p.chunkId === chunks.find((c) => c.text === text)?.parentId)?.text;
+    expect(parentText("- a")).toBe("- a\n- b");
+    expect(parentText("- c")).toBe("- c\n- d");
+  });
+
   it("埋め込みの入力には文書名と見出しが入る", () => {
     const [c] = splitMarkdown("doc.md", "# 規程\n## 手順\n本文");
     expect(toEmbeddingInput(c)).toBe("規程 / 手順\n本文");

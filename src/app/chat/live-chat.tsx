@@ -180,7 +180,7 @@ export function LiveChat() {
               更新
             </button>
           </div>
-          <p>「記載なし」になった質問と「役に立たなかった」がついた回答です。マニュアルに足すべきことの候補になります。</p>
+          <p>「記載なし」になった質問と「役に立たなかった」がついた回答です。マニュアルに足すべきことの候補になります。デモのため、表示するのはあなたの質問だけです。</p>
           {unresolved === null ? null : unresolved.length === 0 ? (
             <p className={demoStyles.empty}>まだありません。</p>
           ) : (
