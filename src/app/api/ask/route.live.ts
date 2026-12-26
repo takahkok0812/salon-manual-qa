@@ -3,9 +3,10 @@ import { createAnswerer } from "@/lib/answer";
 import { ask, normalizeQuestion } from "@/lib/ask";
 import { createEmbedder } from "@/lib/embed";
 import { getIndexItems, visibleTo } from "@/lib/index-store";
-import { getQuestionLog } from "@/lib/question-log";
+import { getQuestionLog, newQuestionId } from "@/lib/question-log";
 import { DAILY_LIMIT, getQuotaStore, GLOBAL_DAILY_LIMIT, GLOBAL_USER, jstDay } from "@/lib/quota";
 import { SESSION_COOKIE, verifySession } from "@/lib/session";
+import { traceIdFor } from "@/lib/trace";
 
 /**
  * 自由な質問に、実際にAIが答える。ログインした人だけ、1日 DAILY_LIMIT 回まで。
@@ -32,15 +33,17 @@ export async function POST(request: Request) {
     );
   }
 
+  const questionId = newQuestionId();
   const embedder = createEmbedder();
   const items = visibleTo(await getIndexItems(embedder), session.sub);
   const result = await ask(q.question, {
     items,
     embedder,
     answerer: createAnswerer(),
-    trace: { tags: ["live"], metadata: { role: session.role } },
+    trace: { tags: ["live"], metadata: { role: session.role }, traceId: traceIdFor(questionId) },
   });
   const log = await getQuestionLog().add({
+    questionId,
     user: session.sub,
     role: session.role,
     question: result.question,

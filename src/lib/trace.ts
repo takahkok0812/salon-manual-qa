@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Hit } from "./search";
 
 /**
@@ -23,6 +23,8 @@ export type AskTrace = {
   tags?: string[];
   /** 個人を特定しない属性だけ（ロールなど） */
   metadata?: Record<string, string>;
+  /** 決めておいた trace ID（32桁の16進）。あとで👍👎の点数を同じ記録に付けるために使う。 */
+  traceId?: string;
 };
 
 const TIMEOUT_MS = 1500;
@@ -56,13 +58,16 @@ function attr(key: string, v: string | number | boolean | string[]): Attr {
   return { key, value: { stringValue: v } };
 }
 
+/** 質問IDから trace ID を決める（同じ質問IDなら必ず同じ値。保存しなくても点数を結びつけられる）。 */
+export const traceIdFor = (questionId: string) => createHash("sha256").update(questionId).digest("hex").slice(0, 32);
+
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 const nanos = (ms: number) => `${BigInt(Math.round(ms)) * BigInt(1_000_000)}`;
 const json = (v: unknown) => JSON.stringify(v);
 
 /** 1回の質問を OTLP の span 3つ（ask・search・answer）にする。answer は AI が答えたときだけ。 */
 export function buildOtlpPayload(t: AskTrace, ids: { trace: () => string; span: () => string } = { trace: () => hex(16), span: () => hex(8) }) {
-  const traceId = ids.trace();
+  const traceId = t.traceId ?? ids.trace();
   const rootId = ids.span();
   const sources = t.hits.map((h, i) => ({ n: i + 1, doc: h.chunk.docId, heading: h.chunk.heading, score: Number(h.score.toFixed(4)) }));
   const traceAttrs = [
@@ -114,6 +119,33 @@ export function buildOtlpPayload(t: AskTrace, ids: { trace: () => string; span: 
       },
     ],
   };
+}
+
+/**
+ * 回答への👍👎を、その質問の記録に点数（helpful：1 か 0）として付ける。
+ * 点数の受け口（/api/public/scores）は旧取り込みAPIの廃止の対象外。点数のIDを trace ごとに固定し、付け直しは上書きにする。
+ */
+export async function recordFeedbackScore(
+  traceId: string,
+  helpful: boolean,
+  fetchImpl: typeof fetch = fetch,
+  env: Env = process.env,
+): Promise<boolean> {
+  const cfg = langfuseConfig(env);
+  if (!cfg) return false;
+  try {
+    const res = await fetchImpl(`${cfg.baseUrl}/api/public/scores`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...cfg.headers },
+      body: JSON.stringify({ id: `${traceId}-helpful`, traceId, name: "helpful", value: helpful ? 1 : 0, dataType: "BOOLEAN" }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) console.warn(`Langfuse への点数の記録に失敗：${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
+    return res.ok;
+  } catch (e) {
+    console.warn(`Langfuse への点数の記録に失敗：${String(e)}`);
+    return false;
+  }
 }
 
 export async function recordAskTrace(t: AskTrace, fetchImpl: typeof fetch = fetch, env: Env = process.env): Promise<boolean> {

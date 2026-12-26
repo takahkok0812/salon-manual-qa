@@ -21,8 +21,13 @@ export type QuestionRecord = {
 
 export const LOG_TTL_DAYS = 90;
 
+/** 質問IDを先に決める（Langfuse の記録と結びつけるため、回答を作る前に必要）。 */
+export const newQuestionId = () => `q#${randomUUID()}`;
+
+type NewRecord = Omit<QuestionRecord, "questionId" | "createdAt"> & { questionId?: string };
+
 export interface QuestionLogStore {
-  add(r: Omit<QuestionRecord, "questionId" | "createdAt">): Promise<QuestionRecord>;
+  add(r: NewRecord): Promise<QuestionRecord>;
   /** 本人の質問にだけ評価をつけられる。見つからない・本人でなければ false。 */
   setFeedback(questionId: string, user: string, helpful: boolean): Promise<boolean>;
   /** 答えられなかった質問と、役に立たなかった回答（新しい順）。 */
@@ -34,8 +39,8 @@ const newest = (a: QuestionRecord, b: QuestionRecord) => b.createdAt.localeCompa
 
 export class MemoryQuestionLog implements QuestionLogStore {
   private items = new Map<string, QuestionRecord>();
-  async add(r: Omit<QuestionRecord, "questionId" | "createdAt">) {
-    const rec = { ...r, questionId: `q#${randomUUID()}`, createdAt: new Date().toISOString() };
+  async add(r: NewRecord) {
+    const rec = { ...r, questionId: r.questionId ?? newQuestionId(), createdAt: new Date().toISOString() };
     this.items.set(rec.questionId, rec);
     return rec;
   }
@@ -54,8 +59,8 @@ export class DynamoQuestionLog implements QuestionLogStore {
   private ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
   constructor(private table: string) {}
 
-  async add(r: Omit<QuestionRecord, "questionId" | "createdAt">) {
-    const rec: QuestionRecord = { ...r, questionId: `q#${randomUUID()}`, createdAt: new Date().toISOString() };
+  async add(r: NewRecord) {
+    const rec: QuestionRecord = { ...r, questionId: r.questionId ?? newQuestionId(), createdAt: new Date().toISOString() };
     const expiresAt = Math.floor(Date.now() / 1000) + LOG_TTL_DAYS * 24 * 60 * 60;
     await this.ddb.send(new PutCommand({ TableName: this.table, Item: { ...rec, expiresAt } }));
     return rec;

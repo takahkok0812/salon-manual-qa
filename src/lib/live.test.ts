@@ -74,6 +74,8 @@ describe("question log", async () => {
     expect(await log.setFeedback(b.questionId, "u2", false)).toBe(false);
     expect(await log.setFeedback(b.questionId, "u1", false)).toBe(true);
     expect(await log.setFeedback("q#none", "u1", true)).toBe(false);
+    const c = await log.add({ ...base, questionId: "q#fixed", user: "u1", question: "社割は？", noAnswer: false });
+    expect(c.questionId).toBe("q#fixed");
     const list = await log.listUnresolved(10);
     expect(list.map((r) => r.questionId).sort()).toEqual([a.questionId, b.questionId].sort());
   });
